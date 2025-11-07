@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Recherche Annonces avec Filtrage Géographique</title>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      crossorigin=""
+    />
+
+    <style>
+      #map { height: 500px; margin-top: 20px; }
+      form { margin-bottom: 10px; }
+      label { display: inline-block; width: 140px; }
+      input { margin-bottom: 10px; }
+      #errorMessage { color: red; margin-bottom: 10px; }
+      #annoncesList { margin-top: 20px; }
+      #annoncesList ul { list-style-type: none; padding-left: 0; }
+      #annoncesList li { padding: 5px 0; border-bottom: 1px solid #ccc; }
+      button { margin-right: 10px; }
+    </style>
+</head>
+<body>
+    <h2>Recherche Annonces avec Filtrage Géographique</h2>
+
+    <div id="errorMessage"></div>
+
+    <form id="searchForm" onsubmit="event.preventDefault(); searchAnnonces();">
+        <label for="latitude">Latitude :</label>
+        <input type="number" step="any" id="latitude" name="latitude" required value="43.6047" /><br/>
+
+        <label for="longitude">Longitude :</label>
+        <input type="number" step="any" id="longitude" name="longitude" required value="1.4442" /><br/>
+
+        <button type="button" onclick="getUserLocation()">Prendre ma position</button><br/>
+
+        <label for="search_radius">Rayon de recherche (km) :</label>
+        <input type="number" step="any" id="search_radius" name="search_radius" required value="10" /><br/>
+
+        <button type="submit">Rechercher</button>
+    </form>
+
+    <div id="paginationButtons" style="margin-bottom: 10px;">
+        <button id="prevPage" disabled>Précédent</button>
+        <button id="nextPage" disabled>Suivant</button>
+    </div>
+
+    <div id="map"></div>
+
+    <div id="annoncesList"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+    <script>
+      let map;
+      let userCircle;
+      let annonceCircles = [];
+      let currentPage = 1;
+      let totalPages = 1;
+
+      function initMap(lat, lon, radiusMeters) {
+          if (map) {
+              map.remove();
+              annonceCircles = [];
+          }
+          map = L.map('map').setView([lat, lon], 12);
+
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+              maxZoom: 19,
+              attribution: '© OpenStreetMap contributors'
+          }).addTo(map);
+
+          userCircle = L.circle([lat, lon], {
+              color: 'blue',
+              fillColor: 'blue',
+              fillOpacity: 0.2,
+              radius: radiusMeters,
+          }).addTo(map).bindPopup('Zone de recherche utilisateur').openPopup();
+      }
+
+      function getUserLocation() {
+          if (!navigator.geolocation) {
+              showError('La géolocalisation n\'est pas supportée par votre navigateur');
+              return;
+          }
+
+          navigator.geolocation.getCurrentPosition(
+              (position) => {
+                  clearError();
+                  document.getElementById('latitude').value = position.coords.latitude.toFixed(6);
+                  document.getElementById('longitude').value = position.coords.longitude.toFixed(6);
+              },
+              (error) => {
+                  showError('Erreur lors de la récupération de la position : ' + error.message);
+              }
+          );
+      }
+
+      function showError(msg) {
+          document.getElementById('errorMessage').textContent = msg;
+      }
+
+      function clearError() {
+          document.getElementById('errorMessage').textContent = '';
+      }
+
+      async function searchAnnonces(page = 1) {
+          clearError();
+
+          const lat = parseFloat(document.getElementById('latitude').value);
+          const lon = parseFloat(document.getElementById('longitude').value);
+          const radiusKm = parseFloat(document.getElementById('search_radius').value);
+
+          if (isNaN(lat) || isNaN(lon) || isNaN(radiusKm)) {
+              showError('Veuillez entrer des valeurs numériques valides.');
+              return;
+          }
+
+          currentPage = page;
+
+          initMap(lat, lon, radiusKm * 1000);
+
+          const body = {
+              user_location: {
+                  latitude: lat,
+                  longitude: lon,
+                  search_radius_km: radiusKm
+              },
+              page: currentPage,
+              limit: 5
+          };
+
+          try {
+              const response = await fetch('/filter-annonces', {
+                  method: 'POST',
+                  headers: {
+                      'Content-Type': 'application/json',
+                      'x-api-key': '{{ api_key }}'
+                  },
+                  body: JSON.stringify(body)
+              });
+
+              if (!response.ok) {
+                  const errorData = await response.json();
+                  showError('Erreur API: ' + response.status + ' - ' + (errorData.error || response.statusText));
+                  return;
+              }
+
+              const data = await response.json();
+
+              if (!data.matching_annonces || data.matching_annonces.length === 0) {
+                  showError('Aucune annonce trouvée dans la zone.');
+                  updatePagination(0, 0);
+                  clearAnnonces();
+                  return;
+              }
+
+              showAnnoncesOnMap(data.matching_annonces);
+              showAnnoncesList(data.matching_annonces);
+              updatePagination(data.page, Math.ceil(data.total / data.limit));
+
+          } catch (error) {
+              showError('Erreur réseau ou serveur : ' + error.message);
+          }
+      }
+
+      function showAnnoncesOnMap(annonces) {
+          annonceCircles.forEach(c => map.removeLayer(c));
+          annonceCircles = [];
+
+          annonces.forEach(annonce => {
+              if (!annonce.latitude || !annonce.longitude) {
+                  return;
+              }
+
+              const circle = L.circle([annonce.latitude, annonce.longitude], {
+                  color: 'red',
+                  fillColor: '#f03',
+                  fillOpacity: 0.2,
+                  radius: (annonce.coverage_radius_km || 10) * 1000,
+              }).addTo(map).bindPopup(`Annonce ${annonce.id}<br/>Distance: ${annonce.distance_km} km<br/>Score: ${annonce.score}`);
+
+              annonceCircles.push(circle);
+          });
+      }
+
+      function showAnnoncesList(annonces) {
+          const listDiv = document.getElementById('annoncesList');
+          listDiv.innerHTML = '<h3>Annonces trouvées :</h3>';
+
+          const ul = document.createElement('ul');
+          annonces.forEach(annonce => {
+              const li = document.createElement('li');
+              li.innerHTML = `
+                <strong>ID:</strong> ${annonce.id} |
+                <strong>Distance:</strong> ${annonce.distance_km} km |
+                <strong>Score:</strong> ${annonce.score}
+              `;
+              ul.appendChild(li);
+          });
+
+          listDiv.appendChild(ul);
+      }
+
+      function clearAnnonces() {
+          document.getElementById('annoncesList').innerHTML = '';
+          annonceCircles.forEach(c => map.removeLayer(c));
+          annonceCircles = [];
+      }
+
+      function updatePagination(page, totalPagesCount) {
+          currentPage = page;
+          totalPages = totalPagesCount;
+
+          document.getElementById('prevPage').disabled = currentPage <= 1;
+          document.getElementById('nextPage').disabled = currentPage >= totalPages;
+      }
+
+      document.getElementById('prevPage').addEventListener('click', () => {
+          if (currentPage > 1) {
+              searchAnnonces(currentPage - 1);
+          }
+      });
+
+      document.getElementById('nextPage').addEventListener('click', () => {
+          if (currentPage < totalPages) {
+              searchAnnonces(currentPage + 1);
+          }
+      });
+
+      // Init map with default values on page load
+      document.addEventListener('DOMContentLoaded', () => {
+          const lat = parseFloat(document.getElementById('latitude').value);
+          const lon = parseFloat(document.getElementById('longitude').value);
+          const radiusKm = parseFloat(document.getElementById('search_radius').value);
+          initMap(lat, lon, radiusKm * 1000);
+      });
+    </script>
+</body>
+</html>

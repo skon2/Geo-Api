@@ -1,0 +1,25 @@
+parameters:
+    # Tu peux ajouter ici des paramètres globaux si nécessaire
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        bind:
+            $http: '@http_client' # Injection automatique du HttpClient si tu utilises `HttpClientInterface`
+
+    App\:
+        resource: '../src/'
+        exclude:
+            - '../src/DependencyInjection/'
+            - '../src/Entity/'
+            - '../src/Kernel.php'
+
+    App\Service\GeoService: ~
+
+    App\EventListener\ApiKeyListener:
+        arguments:
+            $apiKey: '%env(API_KEY)%'
+            $rateLimiterFactory: '@limiter.api_filter'
+        tags:
+            - { name: kernel.event_listener, event: kernel.request, method: onKernelRequest }

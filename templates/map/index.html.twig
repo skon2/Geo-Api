@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Recherche Annonces avec Filtrage Géographique</title>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <!-- Leaflet CSS -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      crossorigin=""
+    />
+
+    <style>
+      #map { height: 600px; margin-top: 1em; }
+      form { margin-bottom: 1em; }
+      label { display: inline-block; width: 130px; }
+      input { margin-bottom: 0.5em; }
+    </style>
+</head>
+<body>
+    <h2>Recherche Annonces avec Filtrage Géographique</h2>
+
+    <form id="searchForm">
+        <div>
+            <label for="latitude">Latitude :</label>
+            <input type="number" step="any" id="latitude" name="latitude" required>
+        </div>
+        <div>
+            <label for="longitude">Longitude :</label>
+            <input type="number" step="any" id="longitude" name="longitude" required>
+        </div>
+        <div>
+            <label for="radius">Rayon (km) :</label>
+            <input type="number" step="any" id="radius" name="radius" required value="10">
+        </div>
+        <button type="button" id="btnGeo">Utiliser ma position actuelle</button>
+        <button type="submit">Rechercher</button>
+    </form>
+
+    <div id="map"></div>
+
+    <!-- Leaflet JS -->
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      crossorigin=""
+    ></script>
+
+    <script>
+      let map;
+      let userMarker;
+      let userCircle;
+      let annonceCircles = [];
+      let annonceMarkers = [];
+
+      function initMap(lat = 43.6047, lon = 1.4442, radiusKm = 10) {
+        if (map) {
+          map.remove();
+        }
+        map = L.map('map').setView([lat, lon], 12);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        showUserPosition(lat, lon, radiusKm);
+      }
+
+      function showUserPosition(lat, lon, radiusKm) {
+        const radiusMeters = radiusKm * 1000;
+
+        if (userMarker) map.removeLayer(userMarker);
+        if (userCircle) map.removeLayer(userCircle);
+
+        userMarker = L.marker([lat, lon], {title: 'Votre position'})
+                      .addTo(map)
+                      .bindPopup('Votre position')
+                      .openPopup();
+
+        userCircle = L.circle([lat, lon], {
+          color: 'blue',
+          fillColor: 'blue',
+          fillOpacity: 0.2,
+          radius: radiusMeters,
+        }).addTo(map).bindPopup('Zone de recherche');
+      }
+
+      function showAnnonces(annonces) {
+        annonceCircles.forEach(c => map.removeLayer(c));
+        annonceMarkers.forEach(m => map.removeLayer(m));
+        annonceCircles = [];
+        annonceMarkers = [];
+
+        annonces.forEach(annonce => {
+          const lat = Number(annonce.latitude);
+          const lon = Number(annonce.longitude);
+          const radius = Number(annonce.coverage_radius_km) * 1000;
+
+          const circle = L.circle([lat, lon], {
+            color: 'red',
+            fillColor: '#f03',
+            fillOpacity: 0.2,
+            radius: radius,
+          }).addTo(map);
+
+          const marker = L.marker([lat, lon])
+            .addTo(map)
+            .bindPopup(`Titre: ${annonce.title}`);
+
+          annonceCircles.push(circle);
+          annonceMarkers.push(marker);
+        });
+      }
+
+      document.getElementById('searchForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const lat = parseFloat(document.getElementById('latitude').value);
+        const lon = parseFloat(document.getElementById('longitude').value);
+        const radiusKm = parseFloat(document.getElementById('radius').value);
+
+        if (isNaN(lat) || isNaN(lon) || isNaN(radiusKm)) {
+          alert('Merci de renseigner des valeurs valides.');
+          return;
+        }
+
+        showUserPosition(lat, lon, radiusKm);
+        map.setView([lat, lon], 12);
+
+        const payload = {
+          user_location: {
+            latitude: lat,
+            longitude: lon,
+            search_radius_km: radiusKm,
+          },
+          annonces: {{ annonces|json_encode|raw }}
+        };
+
+        try {
+          const response = await fetch('/filter-annonces', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': '{{ api_key }}'  // Assure-toi de passer api_key dans le contrôleur Twig
+            },
+            body: JSON.stringify(payload)
+          });
+
+          if (!response.ok) {
+            throw new Error(`Erreur API: ${response.status}`);
+          }
+
+          const data = await response.json();
+
+          if (!data.matching_annonces || data.matching_annonces.length === 0) {
+            alert('Aucune annonce correspondante.');
+            showAnnonces([]);
+            return;
+          }
+
+          const filteredAnnonces = {{ annonces|json_encode|raw }}.filter(a => data.matching_annonces.includes(a.id));
+          showAnnonces(filteredAnnonces);
+
+        } catch (error) {
+          alert(error.message);
+          console.error(error);
+        }
+      });
+
+      document.getElementById('btnGeo').addEventListener('click', () => {
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            pos => {
+              document.getElementById('latitude').value = pos.coords.latitude.toFixed(6);
+              document.getElementById('longitude').value = pos.coords.longitude.toFixed(6);
+            },
+            err => {
+              alert(`Erreur géolocalisation: ${err.message}`);
+            }
+          );
+        } else {
+          alert('Géolocalisation non supportée par votre navigateur');
+        }
+      });
+
+      window.onload = () => {
+        const lat = 43.6047;
+        const lon = 1.4442;
+        const radius = 10;
+
+        document.getElementById('latitude').value = lat;
+        document.getElementById('longitude').value = lon;
+        document.getElementById('radius').value = radius;
+
+        initMap(lat, lon, radius);
+        showAnnonces({{ annonces|json_encode|raw }});
+      };
+    </script>
+</body>
+</html>

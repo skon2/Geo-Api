@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Filtrage Annonces avec Pagination</title>
+</head>
+<body>
+    <h1>Filtrage Annonces avec Pagination</h1>
+
+    <div>
+        <button id="prevBtn" disabled>Précédent</button>
+        <button id="nextBtn" disabled>Suivant</button>
+    </div>
+
+    <div id="results"></div>
+
+    <script>
+        let currentPage = 1;
+        const limit = 10; // annonces par page
+
+        async function fetchAnnonces(page = 1) {
+            const requestData = {
+                user_location: {
+                    latitude: 43.6047,
+                    longitude: 1.4442,
+                    search_radius_km: 10
+                },
+                page: page,
+                limit: limit
+            };
+
+            const response = await fetch('/filter-annonces', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(requestData)
+            });
+
+            if (!response.ok) {
+                document.getElementById('results').innerHTML = 'Erreur lors de la récupération des annonces';
+                return;
+            }
+
+            const data = await response.json();
+
+            // Affichage des résultats
+            let html = '<ul>';
+            data.matching_annonces.forEach(annonce => {
+                html += `<li>ID: ${annonce.id} - Distance: ${annonce.distance_km} km - Score: ${annonce.score}</li>`;
+            });
+            html += '</ul>';
+            document.getElementById('results').innerHTML = html;
+
+            // Gérer état des boutons
+            currentPage = data.page;
+            const totalPages = Math.ceil(data.total / data.limit);
+
+            document.getElementById('prevBtn').disabled = currentPage <= 1;
+            document.getElementById('nextBtn').disabled = currentPage >= totalPages;
+        }
+
+        document.getElementById('prevBtn').addEventListener('click', () => {
+            if (currentPage > 1) {
+                fetchAnnonces(currentPage - 1);
+            }
+        });
+
+        document.getElementById('nextBtn').addEventListener('click', () => {
+            fetchAnnonces(currentPage + 1);
+        });
+
+        // Chargement initial
+        fetchAnnonces(currentPage);
+    </script>
+</body>
+</html>

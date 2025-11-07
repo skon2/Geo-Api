@@ -1,0 +1,7 @@
+framework:
+  rate_limiter:
+    api_filter:
+      policy: 'fixed_window'   # fixed window or sliding_window
+      limit: 30                # max requests
+      interval: '1 minute'     # time window
+      cache_pool: 'cache.app'  # cache pool to store counters
